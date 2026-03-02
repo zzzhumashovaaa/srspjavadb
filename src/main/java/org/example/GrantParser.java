@@ -7,33 +7,41 @@ import java.util.regex.Pattern;
 public class GrantParser {
 
     public static class Student {
-        String specCode, specName, order, tjk, fullName, score, universityCode, level;
+        public String specCode;
+        public String specName;
+        public String order;
+        public String tjk;
+        public String fullName;
+        public String score;
+        public String universityCode;
+        public String magType; // 2 түр: ҒП / Бейіндік
 
-        public Student(String specCode, String specName, String order, String tjk, String fullName, String score, String universityCode, String level) {
-            this.specCode = specCode + " (" + level + ")";
+        public Student(String specCode, String specName, String order, String tjk,
+                       String fullName, String score, String universityCode, String magType) {
+            this.specCode = specCode;
             this.specName = specName;
             this.order = order;
             this.tjk = tjk;
             this.fullName = fullName;
             this.score = score;
             this.universityCode = universityCode;
-            this.level = level;
+            this.magType = magType;
         }
 
         public String[] toCsvRow() {
-            return new String[]{specCode, specName, order, tjk, fullName, score, universityCode};
+            return new String[]{specCode, specName, order, tjk, fullName, score, universityCode, magType};
         }
     }
 
     public static List<Student> parseText(String text) {
         List<Student> students = new ArrayList<>();
-        // Очищаем текст от кавычек [cite: 6, 10, 12]
+
         String cleanText = text.replace("\"", " ").replace("\r", "");
         String[] lines = cleanText.split("\n");
 
         String currentSpecCode = "Белгісіз";
         String currentSpecName = "Белгісіз";
-        String currentLevel = "Бакалавриат";
+        String currentMagType = "Белгісіз магистратура";
 
         Pattern specPattern = Pattern.compile("([MМ]\\d{3})\\s*-\\s*(.*)");
 
@@ -41,77 +49,87 @@ public class GrantParser {
             String line = lines[i].trim();
             if (line.isEmpty()) continue;
 
-            // 1. Определение уровня обучения [cite: 4]
-            if (line.toUpperCase().contains("МАГИСТРАТУРА")) {
-                currentLevel = "Магистратура";
+            // 1) Магистратура түрін анықтау
+            String u = line.toUpperCase(Locale.ROOT);
+
+            // Қазақша
+            if (u.contains("ҒЫЛЫМИ") && u.contains("МАГИСТ") && (u.contains("ПЕД") || u.contains("ПЕДАГОГ"))) {
+                currentMagType = "Магистратура (Ғылыми-педагогикалық)";
                 continue;
-            } else if (line.toUpperCase().contains("БАКАЛАВРИАТ")) {
-                currentLevel = "Бакалавриат";
+            }
+            if (u.contains("БЕЙІН") && u.contains("МАГИСТ")) {
+                currentMagType = "Бейіндік магистратура";
                 continue;
             }
 
-            // 2. Определение специальности [cite: 5, 7, 9, 11]
+            // Орысша (егер PDF орысша болса)
+            if (u.contains("НАУЧ") && u.contains("МАГИСТ") && u.contains("ПЕД")) {
+                currentMagType = "Магистратура (Ғылыми-педагогикалық)";
+                continue;
+            }
+            if ((u.contains("ПРОФИЛ") || u.contains("ПРОФИЛЬ")) && u.contains("МАГИСТ")) {
+                currentMagType = "Бейіндік магистратура";
+                continue;
+            }
+
+            // 2) Мамандылық (M066 - ...)
             Matcher specMatcher = specPattern.matcher(line);
             if (specMatcher.find()) {
-                currentSpecCode = specMatcher.group(1).replace("М", "M");
+                currentSpecCode = specMatcher.group(1).replace('М', 'M');
                 currentSpecName = specMatcher.group(2).trim();
                 continue;
             }
 
-            // 3. Сбор данных студента (Логика поглощения строк)
-            // Проверяем: начинается ли строка с Номера и ТЖК (8 цифр) [cite: 6, 10, 12]
+            // 3) Студент жазбасы: "№ ТЖК(8 цифр) ...", score + uni соңында
             if (line.matches("^\\d+\\s+\\d{8}.*")) {
                 String[] firstLineParts = line.split("\\s+");
                 String order = firstLineParts[0];
                 String tjk = firstLineParts[1];
 
                 StringBuilder fullNameBuilder = new StringBuilder();
-                // Добавляем то, что осталось в первой строке после ТЖК
                 for (int k = 2; k < firstLineParts.length; k++) {
-                    fullNameBuilder.append(firstLineParts[k]).append(" ");
+                    fullNameBuilder.append(firstLineParts[k]).append(' ');
                 }
 
                 String score = "";
                 String uniCode = "";
-
-                // Идем по следующим строкам, пока не найдем Балл и ВУЗ
                 int j = i;
-                // Если в первой строке уже были балл и вуз (две группы цифр в конце)
+
+                // Егер дәл сол жолда score + uni бар болса
                 if (line.matches(".*\\d{1,3}\\s+\\d{3}$")) {
                     score = firstLineParts[firstLineParts.length - 2];
                     uniCode = firstLineParts[firstLineParts.length - 1];
-                    // Убираем их из ФИО
+
                     String tempName = fullNameBuilder.toString().trim();
-                    fullNameBuilder = new StringBuilder(tempName.substring(0, tempName.lastIndexOf(score)).trim());
+                    int lastScorePos = tempName.lastIndexOf(score);
+                    if (lastScorePos > 0) tempName = tempName.substring(0, lastScorePos).trim();
+                    fullNameBuilder = new StringBuilder(tempName);
+
                 } else {
-                    // Ищем в следующих строках
+                    // Келесі жолдардан score + uni табу
                     while (++j < lines.length) {
                         String nextLine = lines[j].trim();
                         if (nextLine.isEmpty()) continue;
 
+                        // келесі студент басталса тоқтаймыз
+                        if (nextLine.matches("^\\d+\\s+\\d{8}.*")) break;
+
                         if (nextLine.matches(".*\\d{1,3}\\s+\\d{3}$")) {
                             String[] nextLineParts = nextLine.split("\\s+");
-                            // Все до последних двух чисел — это остаток ФИО
                             for (int k = 0; k < nextLineParts.length - 2; k++) {
-                                fullNameBuilder.append(nextLineParts[k]).append(" ");
+                                fullNameBuilder.append(nextLineParts[k]).append(' ');
                             }
                             score = nextLineParts[nextLineParts.length - 2];
                             uniCode = nextLineParts[nextLineParts.length - 1];
-                            i = j; // Сдвигаем основной цикл
+                            i = j;
                             break;
                         } else {
-                            // Если строка не содержит баллы, значит это всё ФИО
-                            fullNameBuilder.append(nextLine).append(" ");
+                            fullNameBuilder.append(nextLine).append(' ');
                         }
                     }
                 }
 
                 if (!score.isEmpty()) {
-                    // Авто-переключение уровня при сбросе нумерации и высоких баллах
-                    if (order.equals("1") && Integer.parseInt(score) > 100) {
-                        currentLevel = "Бакалавриат";
-                    }
-
                     students.add(new Student(
                             currentSpecCode,
                             currentSpecName,
@@ -120,11 +138,12 @@ public class GrantParser {
                             fullNameBuilder.toString().replaceAll("\\s+", " ").trim(),
                             score,
                             uniCode,
-                            currentLevel
+                            currentMagType
                     ));
                 }
             }
         }
+
         return students;
     }
 }
